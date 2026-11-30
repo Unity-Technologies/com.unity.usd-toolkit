@@ -4,7 +4,7 @@ Read and write OpenUSD stages from Unity at runtime, on Windows, macOS and Linux
 
 | | |
 | --- | --- |
-| **Package version** | 0.8.2-exp.1 |
+| **Package version** | 0.8.3-exp.1 |
 | **Unity** | 6.4 and newer |
 | **OpenUSD** | 26.05 |
 
@@ -713,6 +713,7 @@ OpenUSD runs the libraries that a `plugInfo.json` file names. For this reason, `
 1. In **Build Profiles**, select Windows, macOS or Linux. On macOS, the player architecture must match the native libraries.
 2. Build with Mono or IL2CPP.
 3. Write output files under `Application.persistentDataPath`.
+4. If the player imports USD, make sure the build includes the lit shader of your render pipeline: `Universal Render Pipeline/Lit` (URP), `HDRP/Lit` (HDRP) or `Standard` (Built-in). A player includes only the shaders that something in the build uses. Add the shader to **Project Settings > Graphics > Always Included Shaders**, which includes all of its variants. A material in a scene of the build also brings the shader in, but only the variants that material uses. Without the shader, imported materials fall back to an unlit shader and the import logs a warning that names the missing shader.
 
 When you build, the package copies the OpenUSD files into the player:
 

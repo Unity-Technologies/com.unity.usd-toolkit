@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.3-exp.1] - 2026-11-28
+
+### Fixed
+
+- **Export: a base map's alpha is written as opacity (native interface 19).** A transparent or
+  alpha-clipped Lit material connects `opacity` to the base map's alpha, and alpha clipping
+  writes its cut-off as `opacityThreshold`. Works with URP, HDRP and Built-in Standard.
+- **Export: Smoothness scales the roughness map.** With a metallic map bound, roughness is
+  1 - alpha x Smoothness. A material that takes smoothness from its base map's alpha exports
+  that alpha.
+- **Import: opacity and Smoothness come back as exported.** A file written with the OmniPBR or
+  MaterialX flavour imports to the same surface as one without.
+- **Player builds with IL2CPP complete.** The build no longer stops on `mx_funcs.h`.
+- **Unity 7 alpha: imports and exports run** in the Editor on Windows and Linux, and in players
+  on Windows, Linux and macOS.
+
 ## [0.8.2-exp.1] - 2026-11-16
 
 ### Added

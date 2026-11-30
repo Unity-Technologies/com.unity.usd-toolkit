@@ -4,7 +4,7 @@ Windows, macOS, Linux에서 Unity 런타임으로 OpenUSD stage를 읽고 씁니
 
 | | |
 | --- | --- |
-| **패키지 버전** | 0.8.2-exp.1 |
+| **패키지 버전** | 0.8.3-exp.1 |
 | **Unity** | 6.4 이상 |
 | **OpenUSD** | 26.05 |
 
@@ -722,6 +722,7 @@ OpenUSD는 `plugInfo.json` 파일이 지정한 라이브러리를 실행합니�
 1. **Build Profiles**에서 Windows, macOS, Linux 중 하나를 선택합니다. macOS에서는 플레이어 아키텍처가 네이티브 라이브러리와 일치해야 합니다.
 2. Mono 또는 IL2CPP로 빌드합니다.
 3. 출력 파일은 `Application.persistentDataPath` 아래에 기록하세요.
+4. 플레이어에서 USD를 import한다면 사용하는 렌더 파이프라인의 lit shader가 빌드에 포함되어 있어야 합니다: `Universal Render Pipeline/Lit`(URP), `HDRP/Lit`(HDRP), `Standard`(Built-in). 플레이어에는 빌드 안에서 쓰이는 shader만 포함됩니다. **Project Settings > Graphics > Always Included Shaders**에 해당 shader를 추가하면 모든 variant가 포함됩니다. 빌드에 들어가는 씬에 그 shader를 쓰는 머티리얼을 두어도 shader는 포함되지만, 그 머티리얼이 쓰는 variant만 들어갑니다. shader가 없으면 import한 머티리얼이 unlit shader로 대체되고, import가 빠진 shader 이름과 함께 경고를 남깁니다.
 
 빌드할 때 패키지가 OpenUSD 파일을 플레이어에 복사합니다.
 

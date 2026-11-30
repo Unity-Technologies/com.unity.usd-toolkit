@@ -121,6 +121,24 @@ namespace Unity.USDToolkit.Native
         public string EmissiveTexturePath;
     }
 
+    // What RUsdMaterial does not say about a Unity material (API 19): whether its alpha is used,
+    // and what scales its smoothness map. Passed beside the materials of a mesh; see
+    // UsdNative.AddMesh.
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RUsdMaterialSurface
+    {
+        public const int Opaque = 0;
+        public const int Cutout = 1;
+        public const int Blend = 2;
+
+        public int AlphaMode;
+        public float AlphaCutoff;
+        // Multiplies the smoothness map's alpha; 1 leaves it as it is.
+        public float SmoothnessScale;
+        // Non-zero: smoothness is the albedo map's alpha, not the metallic map's.
+        public int SmoothnessFromAlbedoAlpha;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct RUsdSubmesh
     {

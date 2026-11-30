@@ -248,11 +248,11 @@ namespace Unity.USDToolkit
 
             Mesh mesh = renderer.sharedMesh;
             string meshPath = MakePreservedMeshPrimPath(root.transform, renderer.transform, rootPrimName, scene.XformPaths, usedPaths);
-            RUsdMaterial[] materials = CreateMaterials(renderer.Renderer, textureContext);
+            RUsdMaterial[] materials = CreateMaterials(renderer.Renderer, textureContext, out RUsdMaterialSurface[] surfaces);
             bool visible = IsShown(options, renderer.gameObject, renderer.Renderer, scene.XformPaths, meshPath);
             BuildMeshPayload(root.transform, renderer.transform, mesh, options, true, out RUsdVec3[] points,
                              out int[] indices, out RUsdSubmesh[] submeshes, out RUsdVec3[] normals, out RUsdVec2[] uv0);
-            UsdNative.AddMesh(context, meshPath, points, indices, submeshes, normals, uv0, materials, visible, options.ExportBounds);
+            UsdNative.AddMesh(context, meshPath, points, indices, submeshes, normals, uv0, materials, surfaces, visible, options.ExportBounds);
             scene.MeshPaths[renderer.Renderer] = meshPath;
             WriteJointWeights(context, renderer, mesh, points.Length, meshPath, skeletonPath, joints, geomBind);
 
@@ -488,11 +488,11 @@ namespace Unity.USDToolkit
             {
                 Mesh mesh = renderer.sharedMesh;
                 string meshPath = MakePreservedMeshPrimPath(root.transform, renderer.transform, rootPrimName, scene.XformPaths, usedPaths);
-                RUsdMaterial[] materials = CreateMaterials(renderer.Renderer, textureContext);
+                RUsdMaterial[] materials = CreateMaterials(renderer.Renderer, textureContext, out RUsdMaterialSurface[] surfaces);
                 bool visible = IsShown(options, renderer.gameObject, renderer.Renderer, scene.XformPaths, meshPath);
                 BuildMeshPayload(root.transform, renderer.transform, mesh, options, true, out RUsdVec3[] points,
                                  out int[] indices, out RUsdSubmesh[] submeshes, out RUsdVec3[] normals, out RUsdVec2[] uv0);
-                UsdNative.AddMesh(context, meshPath, points, indices, submeshes, normals, uv0, materials, visible, options.ExportBounds);
+                UsdNative.AddMesh(context, meshPath, points, indices, submeshes, normals, uv0, materials, surfaces, visible, options.ExportBounds);
                 scene.MeshPaths[renderer.Renderer] = meshPath;
 
                 WriteJointWeights(context, renderer, mesh, points.Length, meshPath, skeleton.SkeletonPath, joints, geomBinds[renderer]);
@@ -730,11 +730,11 @@ namespace Unity.USDToolkit
                 string primPath = preserve
                     ? MakePreservedMeshPrimPath(root.transform, renderer.transform, rootPrimName, scene.XformPaths, usedPaths)
                     : MakeBakedMeshPrimPath(root.transform, renderer.transform, rootPrimName, usedPaths);
-                RUsdMaterial[] materials = CreateMaterials(renderer.Renderer, textureContext);
+                RUsdMaterial[] materials = CreateMaterials(renderer.Renderer, textureContext, out RUsdMaterialSurface[] surfaces);
                 bool visible = IsShown(options, renderer.gameObject, renderer.Renderer, scene.XformPaths, primPath);
                 BuildMeshPayload(root.transform, renderer.transform, baked, options, preserve, out RUsdVec3[] points,
                                  out int[] indices, out RUsdSubmesh[] submeshes, out RUsdVec3[] normals, out RUsdVec2[] uv0);
-                UsdNative.AddMesh(context, primPath, points, indices, submeshes, normals, uv0, materials, visible, options.ExportBounds);
+                UsdNative.AddMesh(context, primPath, points, indices, submeshes, normals, uv0, materials, surfaces, visible, options.ExportBounds);
                 scene.MeshPaths[renderer.Renderer] = primPath;
                 scene.BakedSkinned.Add(renderer);
                 result.AddMesh(GetTransformPath(root.transform, renderer.transform), renderer.sharedMesh.name, primPath,

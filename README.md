@@ -61,7 +61,7 @@ Mobile, WebGL and console platforms are not supported.
    https://github.com/Unity-Technologies/com.unity.usd-toolkit.git
    ```
 
-Add `#<tag>` to the URL to pin a release, for example `...usd-toolkit.git#v0.8.2-exp.1`; the [Releases](https://github.com/Unity-Technologies/com.unity.usd-toolkit/releases) page lists them. Don't install from **Code > Download ZIP** or from a release's source archive: those leave out the native libraries, which are stored with Git LFS. To install from `Packages/manifest.json` or a local clone, see [Install the package](Documentation~/Unity%20USD%20Toolkit%20User%20Manual%20EN.md#3-install-the-package) in the manual.
+Add `#<tag>` to the URL to pin a release, for example `...usd-toolkit.git#v0.8.3-exp.1`; the [Releases](https://github.com/Unity-Technologies/com.unity.usd-toolkit/releases) page lists them. Don't install from **Code > Download ZIP** or from a release's source archive: those leave out the native libraries, which are stored with Git LFS. To install from `Packages/manifest.json` or a local clone, see [Install the package](Documentation~/Unity%20USD%20Toolkit%20User%20Manual%20EN.md#3-install-the-package) in the manual.
 
 ## Quick start
 

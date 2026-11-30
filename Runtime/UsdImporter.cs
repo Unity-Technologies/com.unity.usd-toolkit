@@ -632,6 +632,16 @@ namespace Unity.USDToolkit
                     material.RoughnessPath = ResolveTexturePath(context, data, roughness);
                 }
 
+                // What scales the smoothness map, and whether it is the albedo's alpha (API 19+):
+                // Unity's Smoothness on a smoothness map, as the exporter writes it.
+                if (options.ImportTextures &&
+                    UsdNative.GetImportMaterialSmoothness(context, i, out float smoothnessScale,
+                                                          out bool smoothnessFromAlbedoAlpha))
+                {
+                    material.SmoothnessScale = smoothnessScale;
+                    material.SmoothnessFromAlbedoAlpha = smoothnessFromAlbedoAlpha;
+                }
+
                 // An albedo blended with a colour by a mask (API 13); baked once decoded.
                 // See PackAlbedoMask.
                 if (options.ImportTextures && !string.IsNullOrEmpty(material.AlbedoPath) &&
@@ -4570,17 +4580,45 @@ namespace Unity.USDToolkit
             string pipeline = active != null
                 ? active.GetType().Name
                 : null;
-            Shader preferred =
-                pipeline == null ? Shader.Find("Standard")
-                : pipeline.Contains("Universal") ? Shader.Find("Universal Render Pipeline/Lit")
-                : pipeline.Contains("HDRenderPipeline") ? Shader.Find("HDRP/Lit")
+            string wanted =
+                pipeline == null ? "Standard"
+                : pipeline.Contains("Universal") ? "Universal Render Pipeline/Lit"
+                : pipeline.Contains("HDRenderPipeline") ? "HDRP/Lit"
                 : null;
-            return
+            Shader preferred = wanted != null ? Shader.Find(wanted) : null;
+            Shader shader =
                 preferred ??
                 Shader.Find("Universal Render Pipeline/Lit") ??
                 Shader.Find("HDRP/Lit") ??
                 Shader.Find("Standard") ??
                 Shader.Find("Sprites/Default");
+            if (preferred == null && wanted != null)
+            {
+                WarnLitShaderMissing(wanted, shader);
+            }
+
+            return shader;
+        }
+
+        // A player holds only the shaders something in the build uses. A build whose scenes never
+        // use the pipeline's lit shader has none, Shader.Find comes back empty, and the import
+        // carries on with what is left: unlit, and without most of the maps. It reads as an import
+        // fault and is a build setting, so it is said, once for each shader that is missing.
+        private static string reportedMissingLitShader;
+
+        private static void WarnLitShaderMissing(string wanted, Shader fallback)
+        {
+            if (reportedMissingLitShader == wanted)
+            {
+                return;
+            }
+
+            reportedMissingLitShader = wanted;
+            Debug.LogWarning(
+                "USD import: the shader '" + wanted + "' is not available, so imported materials use " +
+                (fallback != null ? "'" + fallback.name + "'" : "no shader") +
+                " and do not look as authored. A player build includes only the shaders something in the build " +
+                "uses: add '" + wanted + "' to Always Included Shaders (Project Settings > Graphics).");
         }
 
         // The shared grey material for a mesh or submesh with no material binding
@@ -4687,8 +4725,11 @@ namespace Unity.USDToolkit
                 // is the fallback for an unconnected input, as with the albedo above, and a
                 // constant standing in for a missing roughness map is already in the packed
                 // alpha: left at 1 - roughness, every packed surface came out at half its
-                // smoothness (the 0.5 default roughness halving it again).
-                SetMaterialFloat(material, "_Smoothness", 1f);
+                // smoothness (the 0.5 default roughness halving it again). A stage this exporter
+                // wrote says what Unity's Smoothness was (the roughness texture's scale), and that
+                // goes back; anything else leaves the map as it is, at 1.
+                SetMaterialFloat(material, "_Smoothness", data.SmoothnessFromAlbedoAlpha ? 1f : Mathf.Clamp01(data.SmoothnessScale));
+                SetMaterialFloat(material, "_GlossMapScale", data.SmoothnessFromAlbedoAlpha ? 1f : Mathf.Clamp01(data.SmoothnessScale));
 
                 // A repacked ORM map carries occlusion in green, which is the channel URP's
                 // occlusion map is read from -- so the same texture fills both slots without a
@@ -4699,6 +4740,16 @@ namespace Unity.USDToolkit
                     material.EnableKeyword("_OCCLUSIONMAP");
                     SetMaterialFloat(material, "_OcclusionStrength", 1f);
                 }
+            }
+
+            // Smoothness in the albedo's alpha, scaled by Unity's Smoothness: the exporter's
+            // writing of a Lit material whose smoothness source is the base map.
+            if (data.SmoothnessFromAlbedoAlpha && albedo != null)
+            {
+                SetMaterialFloat(material, "_SmoothnessTextureChannel", 1f);
+                material.EnableKeyword("_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A");
+                SetMaterialFloat(material, "_Smoothness", Mathf.Clamp01(data.SmoothnessScale));
+                SetMaterialFloat(material, "_GlossMapScale", Mathf.Clamp01(data.SmoothnessScale));
             }
 
             // An authored ao_texture overrides ORM's red channel.
@@ -5997,7 +6048,8 @@ namespace Unity.USDToolkit
              .Append(m.NormalIsSrgb).Append('|').Append(m.NormalFlipU).Append('|').Append(m.NormalFlipV).Append('|').Append(m.MetallicIsOrm).Append('|').Append(m.OcclusionPath).Append('|').Append(m.MetallicIsPlain).Append('|').Append(m.RoughnessPath).Append('|')
              .Append(m.MaskPath).Append('|').Append(m.MaskColor.x.ToString("R")).Append(',').Append(m.MaskColor.y.ToString("R")).Append(',').Append(m.MaskColor.z.ToString("R"))
              .Append('|').Append(m.MaskMode).Append('|').Append(m.ChannelColours == null ? "" : Vec(m.ChannelColours[0]) + ";" + Vec(m.ChannelColours[1]) + ";" + Vec(m.ChannelColours[2]))
-             .Append('|').Append(m.HasRoughnessRange).Append(',').Append(m.RoughnessRange.x.ToString("R")).Append(',').Append(m.RoughnessRange.y.ToString("R"));
+             .Append('|').Append(m.HasRoughnessRange).Append(',').Append(m.RoughnessRange.x.ToString("R")).Append(',').Append(m.RoughnessRange.y.ToString("R"))
+             .Append('|').Append(m.SmoothnessScale.ToString("R")).Append(',').Append(m.SmoothnessFromAlbedoAlpha);
             return b.ToString();
         }
 
@@ -6032,6 +6084,11 @@ namespace Unity.USDToolkit
             // during decoding; see PackMetallicRoughness.
             public bool MetallicIsPlain;
             public string RoughnessPath;
+            // Unity's Smoothness on the smoothness map, read back from a stage this exporter wrote
+            // (1 otherwise), and whether that map is the albedo's alpha rather than the metallic
+            // map's (API 19).
+            public float SmoothnessScale = 1f;
+            public bool SmoothnessFromAlbedoAlpha;
             // An albedo blended with MaskColor (linear) by this mask texture; see PackAlbedoMask.
             public string MaskPath;
             public Vector3 MaskColor;
