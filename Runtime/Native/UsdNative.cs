@@ -28,7 +28,7 @@ namespace Unity.USDToolkit.Native
         // development numbers LoadedApiVersion reads as 12, so they are skipped). Messages name the
         // release, not the number (PluginRelease); the table of both is in BUILD_NOTES.md.
         internal const int MinimumApiVersion = 6;
-        internal const int LatestApiVersion = 18;
+        internal const int LatestApiVersion = 19;
         // usdz packaging and resolver-backed asset reads (textures inside a .usdz).
         internal const int UsdzApiVersion = 5;
         // Sublayers, references, payloads, instancing, variant selections and sparse overrides
@@ -93,6 +93,11 @@ namespace Unity.USDToolkit.Native
         // without composing a stage (UsdLayerInfo).
         internal const int LayerInspectionApiVersion = 18;
 
+        // RUsd_SetNextMeshMaterialSurfaces / RUsd_GetImportMaterialSmoothness: a material's alpha
+        // mode and cut-off, and what scales its smoothness map, on export and back on import.
+        // Additive: an older plugin exports the constant alpha and 1 - the map's alpha, as before.
+        internal const int MaterialSurfaceApiVersion = 19;
+
         // Mirrors kMaxImportInstancePlacements in UsdExporter.cpp.
         internal const int MaxImportInstancePlacements = 4000000;
 
@@ -152,6 +157,7 @@ namespace Unity.USDToolkit.Native
         // people read "the 0.8.1 native plugin", not an interface number.
         internal static string PluginRelease(int apiVersion)
         {
+            if (apiVersion >= 19) return "0.8.3";
             if (apiVersion >= 18) return "0.8.2";
             if (apiVersion >= 13) return "0.8.1";
             if (apiVersion >= 6) return "0.8.0";
@@ -168,8 +174,13 @@ namespace Unity.USDToolkit.Native
         internal static string LoadedPluginDescription =>
             "the loaded " + NativeDllName + " is from " + PluginRelease(LoadedApiVersion);
 
-#if ((UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN) && UNITY_64) || UNITY_STANDALONE_OSX || UNITY_EDITOR_OSX || ((UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX) && UNITY_64)
+#if UNITY_STANDALONE_OSX || UNITY_EDITOR_OSX
         internal static bool IsSupportedPlatform => true;
+#elif UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
+        // Windows and Linux ship a 64-bit payload only. Asked of the running process rather than
+        // of the UNITY_64 define: Unity 7 no longer sets it, and with it missing every import and
+        // export refused to run there.
+        internal static bool IsSupportedPlatform => IntPtr.Size == 8;
 #else
         internal static bool IsSupportedPlatform => false;
 #endif
@@ -257,6 +268,12 @@ namespace Unity.USDToolkit.Native
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int RUsd_SetExportMaterialFlavors(IntPtr context, int flags);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int RUsd_SetNextMeshMaterialSurfaces(
+            IntPtr context,
+            [In] RUsdMaterialSurface[] surfaces,
+            int surfaceCount);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int RUsd_AddLight(
@@ -591,9 +608,17 @@ namespace Unity.USDToolkit.Native
             RUsdVec3[] normals,
             RUsdVec2[] uv0,
             RUsdMaterial[] materials,
+            RUsdMaterialSurface[] surfaces,
             bool visible,
             bool writeExtent)
         {
+            // One surface per material, consumed by the RUsd_AddMeshEx below. A plugin without
+            // the entry point writes the materials as it always did.
+            if (surfaces != null && surfaces.Length > 0 && SupportsMaterialSurface)
+            {
+                Check(context, RUsd_SetNextMeshMaterialSurfaces(context, surfaces, surfaces.Length));
+            }
+
             int result = RUsd_AddMeshEx(
                 context,
                 primPath,
@@ -620,6 +645,9 @@ namespace Unity.USDToolkit.Native
 
         internal static bool SupportsExportExtras =>
             IsSupportedPlatform && LoadedApiVersion >= ExportExtrasApiVersion;
+
+        internal static bool SupportsMaterialSurface =>
+            IsSupportedPlatform && LoadedApiVersion >= MaterialSurfaceApiVersion;
 
         internal static void SetMeshUvSet(IntPtr context, string primPath, int uvSet, RUsdVec2[] uv)
         {
@@ -1715,6 +1743,30 @@ namespace Unity.USDToolkit.Native
 
         internal static bool SupportsTextureColorSpace =>
             IsSupportedPlatform && LoadedApiVersion >= TextureColorSpaceApiVersion;
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int RUsd_GetImportMaterialSmoothness(
+            IntPtr context, int materialIndex, out float smoothnessScale, out int fromAlbedoAlpha);
+
+        /// <summary>
+        /// What scales the material's smoothness map (Unity's Smoothness, written by the exporter
+        /// as the roughness texture's scale), and whether that map is the albedo's alpha.
+        /// API 19+; (1, false) otherwise.
+        /// </summary>
+        internal static bool GetImportMaterialSmoothness(
+            IntPtr context, int materialIndex, out float smoothnessScale, out bool fromAlbedoAlpha)
+        {
+            smoothnessScale = 1f;
+            fromAlbedoAlpha = false;
+            if (!SupportsMaterialSurface)
+            {
+                return false;
+            }
+
+            Check(context, RUsd_GetImportMaterialSmoothness(context, materialIndex, out smoothnessScale, out int albedo));
+            fromAlbedoAlpha = albedo != 0;
+            return true;
+        }
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
         private static extern int RUsd_GetImportTextureColorSpace(

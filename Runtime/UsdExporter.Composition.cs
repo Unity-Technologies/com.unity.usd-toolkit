@@ -524,12 +524,12 @@ namespace Unity.USDToolkit
                 try
                 {
                     textures.LayerDirectory = writer.Directory;
-                    RUsdMaterial[] materials = CreateMaterials(renderer, textures);
+                    RUsdMaterial[] materials = CreateMaterials(renderer, textures, out RUsdMaterialSurface[] surfaces);
                     BuildMeshPayload(filter.transform, filter.transform, workMesh, options, true,
                         out RUsdVec3[] points, out int[] indices, out RUsdSubmesh[] submeshes,
                         out RUsdVec3[] normals, out RUsdVec2[] uv0);
                     UsdNative.AddMesh(writer.Context, meshPath, points, indices, submeshes, normals, uv0, materials,
-                        visible, options.ExportBounds);
+                        surfaces, visible, options.ExportBounds);
                     WriteMeshExtras(writer.Context, meshPath, workMesh, options);
                     result.AddMesh(
                         GetTransformPath(filter.transform.root, filter.transform),

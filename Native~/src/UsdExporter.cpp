@@ -248,6 +248,11 @@ struct RUsdContext
         // than Unity's packed metallic+smoothness. ALab's UsdPreviewSurface and OmniPBR's
         // metallic_texture both author it that way, with roughness in a file of its own.
         bool metallicIsPlain = false;
+        // What scales the smoothness map (API 19): a roughness that reads a texture's alpha as
+        // 1 - alpha * smoothnessScale is Unity's Smoothness on a smoothness map, as this exporter
+        // writes it. smoothnessFromAlbedoAlpha: that alpha is the base colour file's.
+        float smoothnessScale = 1.0f;
+        bool smoothnessFromAlbedoAlpha = false;
         // The normal map's tangent frame is flipped along U / V: OmniPBR's flip_tangent_u
         // (default false) and flip_tangent_v (default true). Isaac Sim reads an OmniPBR normal map
         // with V flipped (DirectX-style green), so a host on Unity's OpenGL-style convention
@@ -456,6 +461,10 @@ struct RUsdContext
     // Export: RUSD_MATERIAL_FLAVOR_* written beside UsdPreviewSurface (API 13).
     int materialFlavors = 0;
 
+    // Export: the surfaces of the materials the next RUsd_AddMesh(Ex) passes (API 19), in the
+    // same order. Consumed by that call.
+    std::vector<RUsdMaterialSurface> pendingMaterialSurfaces;
+
     // Authored asset path -> the path OpenUSD resolved it to, recorded while reading materials.
     // The authored path is all the managed side gets, and for a stage inside a .usdz package it
     // resolves to a file no file-system read can reach, so RUsd_ReadImportAsset resolves through
@@ -489,7 +498,7 @@ constexpr int kFailure = 1;
 // 18, not 14: 14-17 were development numbers before 0.8.1 was renumbered 13, and the managed
 // side reads a plugin reporting one of them as the 0.8.0 interface (UsdNative.LoadedApiVersion).
 // 18 adds RUsd_InspectLayer.
-constexpr int kApiVersion = 18;
+constexpr int kApiVersion = 19;
 thread_local std::string g_lastError;
 thread_local std::string g_lastDiagnostics;
 
@@ -1498,6 +1507,46 @@ bool GetUsdShadeInputVec3(const UsdShadeShader& shader, const TfToken& name, flo
     return true;
 }
 
+// The name of the output a UsdPreviewSurface input is connected to ("a", "r", "rgb"); empty when
+// it is not connected.
+TfToken ConnectedOutputName(const UsdShadeShader& shader, const TfToken& inputName)
+{
+    UsdShadeInput input = shader.GetInput(inputName);
+    UsdShadeSourceInfoVector sources = input ? input.GetConnectedSources() : UsdShadeSourceInfoVector();
+    return sources.empty() ? TfToken() : sources[0].sourceName;
+}
+
+// A UsdUVTexture whose alpha is read as 1 - alpha * s (scale.a = -s, bias.a = 1, s in [0, 1]):
+// roughness from a smoothness map that Unity's Smoothness multiplies. Writes s; false for any
+// other scale and bias, including none at all.
+bool ReadInvertedAlphaScale(const UsdShadeShader& texture, float* smoothnessScale)
+{
+    if (!texture)
+    {
+        return false;
+    }
+
+    VtValue scaleValue;
+    VtValue biasValue;
+    UsdShadeInput scale = texture.GetInput(TfToken("scale"));
+    UsdShadeInput bias = texture.GetInput(TfToken("bias"));
+    if (!scale || !bias || !scale.Get(&scaleValue) || !bias.Get(&biasValue) ||
+        !scaleValue.IsHolding<GfVec4f>() || !biasValue.IsHolding<GfVec4f>())
+    {
+        return false;
+    }
+
+    const float scaleA = scaleValue.UncheckedGet<GfVec4f>()[3];
+    const float biasA = biasValue.UncheckedGet<GfVec4f>()[3];
+    if (std::fabs(biasA - 1.0f) > 1e-4f || scaleA > 0.0f || scaleA < -1.0f)
+    {
+        return false;
+    }
+
+    *smoothnessScale = -scaleA;
+    return true;
+}
+
 // Reads UV tiling/offset from a texture shader's `st` input when it routes through a
 // UsdTransform2d node (matching the export layout).
 void ReadUvTransformFromTexture(const UsdShadeShader& textureShader, RUsdMaterial* material)
@@ -1808,16 +1857,46 @@ RUsdMaterial ExtractPreviewMaterial(
     char roughnessPath[512] = {0};
     const bool hasRoughness = ReadConnectedTextureFileReported(
         context, shader, tokens.roughness, materialPath, roughnessPath, sizeof(roughnessPath));
-    const bool roughnessIsSeparate =
+    bool roughnessIsSeparate =
         hasRoughness && (!hasMetallic || std::strcmp(roughnessPath, result.metallicTexturePath) != 0);
+
+    // Roughness written as 1 - alpha * s from the alpha of the packed map, or of the base colour
+    // map, is Unity's Smoothness s on a smoothness map: the map goes back as it is and s into
+    // _Smoothness, where reading the alpha as a roughness map of its own would lose s.
+    float smoothnessScale = 1.0f;
+    bool smoothnessFromAlbedoAlpha = false;
+    if (hasRoughness && ConnectedOutputName(shader, tokens.roughness) == TfToken("a") &&
+        ReadInvertedAlphaScale(GetConnectedShader(shader, tokens.roughness), &smoothnessScale))
+    {
+        if (roughnessIsSeparate)
+        {
+            if (hasAlbedo && std::strcmp(roughnessPath, result.albedoTexturePath) == 0)
+            {
+                smoothnessFromAlbedoAlpha = true;
+                roughnessIsSeparate = false;
+            }
+            else
+            {
+                smoothnessScale = 1.0f;
+            }
+        }
+    }
+    else
+    {
+        smoothnessScale = 1.0f;
+    }
+
     if (extras != nullptr)
     {
+        extras->smoothnessScale = smoothnessScale;
+        extras->smoothnessFromAlbedoAlpha = smoothnessFromAlbedoAlpha;
         if (roughnessIsSeparate)
         {
             extras->roughnessTexturePath = roughnessPath;
         }
 
-        extras->metallicIsPlain = hasMetallic && (roughnessIsSeparate || !hasRoughness);
+        extras->metallicIsPlain =
+            hasMetallic && !smoothnessFromAlbedoAlpha && (roughnessIsSeparate || !hasRoughness);
 
         char occlusionPath[512] = {0};
         if (ReadConnectedTextureFileReported(
@@ -3382,8 +3461,9 @@ bool GetMtlxColor(const UsdShadeShader& shader, const TfToken& shaderId, const c
     return false;
 }
 
-// The node whose output feeds `input`, through node-graph outputs. Invalid when a value does.
-UsdShadeShader GetMtlxSourceNode(const UsdShadeInput& input)
+// The node whose output feeds `input`, through node-graph outputs, and which of its outputs
+// does. Invalid when a value does.
+UsdShadeShader GetMtlxSourceNode(const UsdShadeInput& input, TfToken* outputName = nullptr)
 {
     if (!input)
     {
@@ -3397,6 +3477,11 @@ UsdShadeShader GetMtlxSourceNode(const UsdShadeInput& input)
             UsdShadeShader node(attribute.GetPrim());
             if (node)
             {
+                if (outputName != nullptr)
+                {
+                    *outputName = UsdShadeOutput(attribute).GetBaseName();
+                }
+
                 return node;
             }
         }
@@ -3459,6 +3544,92 @@ bool ReadMtlxTexture(
     return false;
 }
 
+// A surface's opacity that a node produces, for the one layout Unity's Lit can show: the alpha
+// of an image, through constant multiplies and type conversions. That is how the MaterialX
+// flavour writes a base map whose alpha is the transparency (image -> extract index 3 ->
+// multiply by the base colour's alpha -> convert). Writes the image's file and the product of
+// the constants. False for anything else -- an opacity read from an image's colour, a mix, an
+// add -- which stays as it was: not read.
+bool ReadMtlxAlphaOpacity(
+    RUsdContext* context,
+    const UsdShadeShader& shader,
+    const char* name,
+    char* buffer,
+    size_t capacity,
+    float* constant)
+{
+    if (name == nullptr || name[0] == '\0')
+    {
+        return false;
+    }
+
+    *constant = 1.0f;
+    bool alpha = false;
+    TfToken output;
+    UsdShadeShader node = GetMtlxSourceNode(shader.GetInput(TfToken(name)), &output);
+    for (int depth = 0; node && depth < 16; ++depth)
+    {
+        TfToken id;
+        node.GetShaderId(&id);
+        const std::string idString = id.GetString();
+        if (idString == "ND_image_color4" || idString == "ND_tiledimage_color4")
+        {
+            UsdShadeInput file = node.GetInput(TfToken("file"));
+            VtValue value;
+            return alpha && file && file.Get(&value) && VtValueHoldsType(value, "SdfAssetPath") &&
+                StoreAssetPath(context, value.UncheckedGet<SdfAssetPath>(), buffer, capacity, file.GetAttr());
+        }
+
+        UsdShadeShader next;
+        if (StartsWith(idString, "ND_convert_"))
+        {
+            next = GetMtlxSourceNode(node.GetInput(TfToken("in")), &output);
+        }
+        else if (idString == "ND_extract_color4" || idString == "ND_separate4_color4")
+        {
+            // The alpha channel, and only once: index 3 of an extract, outa of a separate.
+            VtValue index;
+            const bool isAlpha = idString == "ND_separate4_color4"
+                ? output == TfToken("outa")
+                : GetMtlxInputValue(node, id, "index", &index) && VtValueHoldsType(index, "int") &&
+                      index.UncheckedGet<int>() == 3;
+            if (alpha || !isAlpha)
+            {
+                return false;
+            }
+
+            alpha = true;
+            next = GetMtlxSourceNode(node.GetInput(TfToken("in")), &output);
+        }
+        else if (StartsWith(idString, "ND_multiply_"))
+        {
+            // One side a node, the other a constant.
+            TfToken output1;
+            TfToken output2;
+            UsdShadeShader node1 = GetMtlxSourceNode(node.GetInput(TfToken("in1")), &output1);
+            UsdShadeShader node2 = GetMtlxSourceNode(node.GetInput(TfToken("in2")), &output2);
+            GfVec3f factor(1.0f, 1.0f, 1.0f);
+            if (static_cast<bool>(node1) == static_cast<bool>(node2) ||
+                !GetMtlxColor(node, id, node1 ? "in2" : "in1", &factor))
+            {
+                return false;
+            }
+
+            *constant *= (factor[0] + factor[1] + factor[2]) / 3.0f;
+            next = node1 ? node1 : node2;
+            output = node1 ? output1 : output2;
+        }
+        else
+        {
+            return false;
+        }
+
+        node = next;
+    }
+
+    return false;
+}
+
 void ExtractMtlxMaterial(
     RUsdContext* context,
     const UsdShadeShader& shader,
@@ -3509,6 +3680,25 @@ void ExtractMtlxMaterial(
     if (GetMtlxColor(shader, shaderId, inputs.opacity, &opacity))
     {
         m.a = (opacity[0] + opacity[1] + opacity[2]) / 3.0f;
+    }
+    else if (hasAlbedo)
+    {
+        // A node produces the opacity. When it is the alpha of the base colour's own file, that
+        // is transparency in the base map's alpha, as Unity's Lit reads it and as the MaterialX
+        // flavour writes it: reported like a UsdPreviewSurface whose opacity is connected to its
+        // diffuse texture. It used to be left at 1, so an exported fence came back solid. The
+        // files are compared as authored, without a context, so an opacity map of another file
+        // records nothing; that one is still not read.
+        char opacityFile[1024] = {0};
+        char albedoFile[1024] = {0};
+        float constant = 1.0f;
+        if (ReadMtlxAlphaOpacity(nullptr, shader, inputs.opacity, opacityFile, sizeof(opacityFile), &constant) &&
+            ReadMtlxTexture(nullptr, shader, inputs.baseColor, albedoFile, sizeof(albedoFile)) &&
+            std::strcmp(opacityFile, albedoFile) == 0)
+        {
+            out->opacityTexturePath = m.albedoTexturePath;
+            m.a = std::min(std::max(constant, 0.0f), 1.0f);
+        }
     }
 
     // Transmission (glass: OpenChessSet's pawn tops) has no real-time equivalent. Left out, a
@@ -3595,6 +3785,37 @@ bool ReadPreviewPackedMetallicMap(
         TextureReadStatus::Ok;
 }
 
+// Whether `inputName` of a UsdPreviewSurface reads the alpha of its own diffuse texture's file,
+// and that file is `albedoPath`, the base map the network beside it was read with. The two
+// inputs are compared as authored first, so a UsdPreviewSurface laid out any other way records
+// nothing.
+bool PreviewReadsBaseMapAlpha(
+    RUsdContext* context,
+    const UsdShadeShader& preview,
+    const TfToken& inputName,
+    const char* albedoPath)
+{
+    const ImportShadeTokens& tokens = ShadeTokens();
+    if (albedoPath == nullptr || albedoPath[0] == '\0' || ConnectedOutputName(preview, inputName) != TfToken("a"))
+    {
+        return false;
+    }
+
+    char inputFile[1024] = {0};
+    char diffuseFile[1024] = {0};
+    if (!ReadConnectedTextureFile(preview, inputName, inputFile, sizeof(inputFile)) ||
+        !ReadConnectedTextureFile(preview, tokens.diffuseColor, diffuseFile, sizeof(diffuseFile)) ||
+        std::strcmp(inputFile, diffuseFile) != 0)
+    {
+        return false;
+    }
+
+    char reported[1024] = {0};
+    return ReadConnectedTexture(context, preview, tokens.diffuseColor, reported, sizeof(reported), nullptr) ==
+            TextureReadStatus::Ok &&
+        std::strcmp(reported, albedoPath) == 0;
+}
+
 // An OmniPBR or MaterialX flavour exported beside a UsdPreviewSurface (MaterialFlavors) cannot
 // carry Unity's packed metallic/smoothness map, which neither has an input for, so that map
 // lives only in the UsdPreviewSurface. Reading the MDL or MaterialX network first, as Isaac Sim
@@ -3602,15 +3823,54 @@ bool ReadPreviewPackedMetallicMap(
 // map of its own and `preview` has this exporter's packed map, that one map is taken from it.
 // Every value the network sets, which is what Isaac Sim renders, stays as read; a network with
 // any other UsdPreviewSurface beside it imports exactly as before.
-void TakePreviewPackedMetallicMap(
+//
+// The same holds for smoothness kept in the base map's alpha (a Lit material whose smoothness
+// source is the albedo): neither flavour has an input for it, the UsdPreviewSurface reads its
+// roughness as 1 - alpha * s from the base colour's file, and that goes back as it does without
+// a flavour. It used to come back as the constant alone.
+void TakePreviewSmoothnessMap(
     RUsdContext* context,
     const UsdShadeShader& preview,
     RUsdContext::ImportedMaterial* out)
 {
-    if (preview && out->material.metallicTexturePath[0] == '\0' && out->roughnessTexturePath.empty())
+    if (!preview || out->material.metallicTexturePath[0] != '\0' || !out->roughnessTexturePath.empty())
     {
-        ReadPreviewPackedMetallicMap(context, preview, out->material.metallicTexturePath,
-                                     sizeof(out->material.metallicTexturePath));
+        return;
+    }
+
+    const ImportShadeTokens& tokens = ShadeTokens();
+    if (ReadPreviewPackedMetallicMap(context, preview, out->material.metallicTexturePath,
+                                     sizeof(out->material.metallicTexturePath)))
+    {
+        ReadInvertedAlphaScale(GetConnectedShader(preview, tokens.roughness), &out->smoothnessScale);
+        return;
+    }
+
+    float smoothnessScale = 1.0f;
+    if (PreviewReadsBaseMapAlpha(context, preview, tokens.roughness, out->material.albedoTexturePath) &&
+        ReadInvertedAlphaScale(GetConnectedShader(preview, tokens.roughness), &smoothnessScale))
+    {
+        out->smoothnessScale = smoothnessScale;
+        out->smoothnessFromAlbedoAlpha = true;
+    }
+}
+
+// standard_surface has no cut-out threshold, so the MaterialX flavour writes an alpha-clipped
+// surface as its coverage and the threshold is in the UsdPreviewSurface only. When the network's
+// opacity is the base map's alpha and `preview` reads its opacity from that same alpha, the
+// threshold is taken from it, so the surface comes back clipped rather than blended. Any other
+// UsdPreviewSurface changes nothing.
+void TakePreviewOpacityThreshold(
+    RUsdContext* context,
+    const UsdShadeShader& preview,
+    RUsdContext::ImportedMaterial* out)
+{
+    const ImportShadeTokens& tokens = ShadeTokens();
+    if (preview && !out->opacityTexturePath.empty() && out->opacityThreshold <= 0.0f &&
+        out->opacityTexturePath == out->material.albedoTexturePath &&
+        PreviewReadsBaseMapAlpha(context, preview, tokens.opacity, out->material.albedoTexturePath))
+    {
+        GetUsdShadeInputFloat(preview, tokens.opacityThreshold, &out->opacityThreshold);
     }
 }
 
@@ -3661,7 +3921,7 @@ bool ExtractMaterial(
     {
         if (StartsWith(GetMdlShaderName(mdl), "OmniPBR"))
         {
-            TakePreviewPackedMetallicMap(context, hasPreview ? universal : UsdShadeShader(), out);
+            TakePreviewSmoothnessMap(context, hasPreview ? universal : UsdShadeShader(), out);
         }
 
         return true;
@@ -3686,7 +3946,12 @@ bool ExtractMaterial(
                 !ReadMtlxTexture(nullptr, mtlx, mtlxInputs->metallic, unused, sizeof(unused)) &&
                 !ReadMtlxTexture(nullptr, mtlx, mtlxInputs->roughness, unused, sizeof(unused)))
             {
-                TakePreviewPackedMetallicMap(context, hasPreview ? universal : UsdShadeShader(), out);
+                TakePreviewSmoothnessMap(context, hasPreview ? universal : UsdShadeShader(), out);
+            }
+
+            if (mtlxId == tokens.standardSurface)
+            {
+                TakePreviewOpacityThreshold(context, hasPreview ? universal : UsdShadeShader(), out);
             }
 
             return true;
@@ -5353,7 +5618,7 @@ bool BuildImportedMesh(
 
 // Value identity of an export material. Built field by field: the fixed-size path buffers
 // carry whatever follows their terminator, so comparing raw bytes would split equal materials.
-std::string ExportMaterialKey(const RUsdMaterial& m)
+std::string ExportMaterialKey(const RUsdMaterial& m, const RUsdMaterialSurface* surface)
 {
     std::ostringstream key;
     key << std::hexfloat << m.r << ',' << m.g << ',' << m.b << ',' << m.a << ',' << m.metallic << ','
@@ -5365,6 +5630,14 @@ std::string ExportMaterialKey(const RUsdMaterial& m)
         key << '|' << std::string(path, strnlen(path, sizeof(m.albedoTexturePath)));
     }
 
+    // The same values on a different surface are a different material: an opaque and a cut-out
+    // use of one base map, say.
+    if (surface != nullptr)
+    {
+        key << "|s" << surface->alphaMode << ',' << surface->alphaCutoff << ',' << surface->smoothnessScale
+            << ',' << (surface->smoothnessFromAlbedoAlpha != 0 ? 1 : 0);
+    }
+
     return key.str();
 }
 
@@ -5372,6 +5645,27 @@ bool HasUvTransform(const RUsdMaterial& source)
 {
     return source.uvScale[0] != 1.0f || source.uvScale[1] != 1.0f ||
         source.uvOffset[0] != 0.0f || source.uvOffset[1] != 0.0f;
+}
+
+// Whether the material's transparency comes from its base map's alpha: Unity's Lit reads it
+// there on a transparent or alpha-clipped surface. Without a surface (a plugin older than the
+// host, or a mesh added without one) only the constant alpha is known.
+bool AlphaFromAlbedo(const RUsdMaterial& source, const RUsdMaterialSurface* surface)
+{
+    if (surface == nullptr || source.albedoTexturePath[0] == '\0')
+    {
+        return false;
+    }
+
+    // A cut-out at 0 discards nothing, so the alpha is not used: connected without a threshold
+    // it would read as a blend.
+    return surface->alphaMode == RUSD_ALPHA_BLEND ||
+        (surface->alphaMode == RUSD_ALPHA_CUTOUT && surface->alphaCutoff > 0.0f);
+}
+
+bool IsCutout(const RUsdMaterialSurface* surface)
+{
+    return surface != nullptr && surface->alphaMode == RUSD_ALPHA_CUTOUT && surface->alphaCutoff > 0.0f;
 }
 
 // OmniPBR, Omniverse's default MDL material, beside the UsdPreviewSurface (API 13): Kit and
@@ -5385,7 +5679,8 @@ void WriteOmniPbrFlavor(
     RUsdContext* context,
     const SdfPath& materialPath,
     const UsdShadeMaterial& usdMaterial,
-    const RUsdMaterial& source)
+    const RUsdMaterial& source,
+    const RUsdMaterialSurface* surface)
 {
     UsdShadeShader omni = UsdShadeShader::Define(
         context->stage, materialPath.AppendChild(TfToken("OmniPBR")));
@@ -5447,10 +5742,23 @@ void WriteOmniPbrFlavor(
         }
     }
 
-    if (source.a < 1.0f)
+    const bool alphaFromAlbedo = AlphaFromAlbedo(source, surface);
+    if (source.a < 1.0f || alphaFromAlbedo || IsCutout(surface))
     {
         input("enable_opacity", SdfValueTypeNames->Bool).Set(true);
         input("opacity_constant", SdfValueTypeNames->Float).Set(source.a);
+        if (alphaFromAlbedo)
+        {
+            // The base map's alpha (opacity_mode 0, mono_alpha), as Unity's Lit reads it.
+            input("enable_opacity_texture", SdfValueTypeNames->Bool).Set(true);
+            texture("opacity_texture", source.albedoTexturePath, "sRGB");
+            input("opacity_mode", SdfValueTypeNames->Int).Set(0);
+        }
+
+        if (IsCutout(surface))
+        {
+            input("opacity_threshold", SdfValueTypeNames->Float).Set(surface->alphaCutoff);
+        }
     }
 
     if (HasUvTransform(source))
@@ -5478,7 +5786,8 @@ void WriteMaterialXFlavor(
     RUsdContext* context,
     const SdfPath& materialPath,
     const UsdShadeMaterial& usdMaterial,
-    const RUsdMaterial& source)
+    const RUsdMaterial& source,
+    const RUsdMaterialSurface* materialSurface)
 {
     auto node = [&context, &materialPath](const char* name, const char* id)
     {
@@ -5579,7 +5888,30 @@ void WriteMaterialXFlavor(
         surface.CreateInput(TfToken("emission"), SdfValueTypeNames->Float).Set(1.0f);
     }
 
-    if (source.a < 1.0f)
+    if (AlphaFromAlbedo(source, materialSurface))
+    {
+        // The base map's alpha times the base colour's. standard_surface has no cut-out
+        // threshold, so an alpha-clipped surface is written as its coverage.
+        UsdShadeOutput rgba = image("mtlx_opacity_image", "ND_image_color4",
+            source.albedoTexturePath, "srgb_texture", SdfValueTypeNames->Color4f);
+        UsdShadeShader extract = node("mtlx_opacity_alpha", "ND_extract_color4");
+        extract.CreateInput(TfToken("in"), SdfValueTypeNames->Color4f).ConnectToSource(rgba);
+        extract.CreateInput(TfToken("index"), SdfValueTypeNames->Int).Set(3);
+        UsdShadeOutput alpha = extract.CreateOutput(TfToken("out"), SdfValueTypeNames->Float);
+        if (source.a != 1.0f)
+        {
+            UsdShadeShader scale = node("mtlx_opacity_scale", "ND_multiply_float");
+            scale.CreateInput(TfToken("in1"), SdfValueTypeNames->Float).ConnectToSource(alpha);
+            scale.CreateInput(TfToken("in2"), SdfValueTypeNames->Float).Set(source.a);
+            alpha = scale.CreateOutput(TfToken("out"), SdfValueTypeNames->Float);
+        }
+
+        UsdShadeShader convert = node("mtlx_opacity", "ND_convert_float_color3");
+        convert.CreateInput(TfToken("in"), SdfValueTypeNames->Float).ConnectToSource(alpha);
+        surface.CreateInput(TfToken("opacity"), SdfValueTypeNames->Color3f)
+            .ConnectToSource(convert.CreateOutput(TfToken("out"), SdfValueTypeNames->Color3f));
+    }
+    else if (source.a < 1.0f)
     {
         surface.CreateInput(TfToken("opacity"), SdfValueTypeNames->Color3f).Set(GfVec3f(source.a));
     }
@@ -5591,14 +5923,19 @@ void WriteMaterialXFlavor(
 
 UsdShadeMaterial CreateMaterial(
     RUsdContext* context,
-    const RUsdMaterial* material)
+    const RUsdMaterial* material,
+    const RUsdMaterialSurface* surface = nullptr)
 {
     const RUsdMaterial fallback = {1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.5f};
     const RUsdMaterial& source = material != nullptr ? *material : fallback;
+    if (material == nullptr)
+    {
+        surface = nullptr;
+    }
 
     // An assembly of a few hundred parts typically uses a dozen distinct materials; write each
     // once and bind it everywhere instead of one Material prim per mesh.
-    const std::string materialKey = ExportMaterialKey(source);
+    const std::string materialKey = ExportMaterialKey(source, surface);
     auto existing = context->exportedMaterials.find(materialKey);
     if (existing != context->exportedMaterials.end())
     {
@@ -5657,7 +5994,8 @@ UsdShadeMaterial CreateMaterial(
         }
     }
 
-    // albedo → diffuseColor
+    // albedo → diffuseColor, and its alpha → opacity on a transparent or alpha-clipped surface
+    UsdShadeOutput albedoAlpha;
     if (hasAlbedo)
     {
         UsdShadeShader tex = UsdShadeShader::Define(
@@ -5670,6 +6008,17 @@ UsdShadeMaterial CreateMaterial(
         tex.CreateInput(TfToken("sourceColorSpace"), SdfValueTypeNames->Token).Set(TfToken("sRGB"));
         UsdShadeOutput rgb = tex.CreateOutput(TfToken("rgb"), SdfValueTypeNames->Float3);
         shader.CreateInput(TfToken("diffuseColor"), SdfValueTypeNames->Color3f).ConnectToSource(rgb);
+        if (AlphaFromAlbedo(source, surface))
+        {
+            // Unity multiplies the base colour's alpha into the map's.
+            if (source.a != 1.0f)
+            {
+                tex.CreateInput(TfToken("scale"), SdfValueTypeNames->Float4)
+                    .Set(GfVec4f(1.0f, 1.0f, 1.0f, source.a));
+            }
+
+            albedoAlpha = tex.CreateOutput(TfToken("a"), SdfValueTypeNames->Float);
+        }
     }
     else
     {
@@ -5694,7 +6043,7 @@ UsdShadeMaterial CreateMaterial(
         shader.CreateInput(TfToken("normal"), SdfValueTypeNames->Normal3f).ConnectToSource(rgb);
     }
 
-    // Packed metallic+smoothness -> metallic (.r), roughness (1 - .a)
+    // Packed metallic+smoothness -> metallic (.r)
     if (hasMetallic)
     {
         UsdShadeShader mTex = UsdShadeShader::Define(
@@ -5705,26 +6054,52 @@ UsdShadeMaterial CreateMaterial(
         mTex.CreateInput(TfToken("sourceColorSpace"), SdfValueTypeNames->Token).Set(TfToken("raw"));
         UsdShadeOutput mR = mTex.CreateOutput(TfToken("r"), SdfValueTypeNames->Float);
         shader.CreateInput(TfToken("metallic"), SdfValueTypeNames->Float).ConnectToSource(mR);
+    }
+    else
+    {
+        shader.CreateInput(TfToken("metallic"), SdfValueTypeNames->Float).Set(source.metallic);
+    }
 
-        // roughness = 1 - smoothness(.a): scale a=-1, bias a=1
+    // Unity's smoothness is the smoothness map's alpha times Smoothness, and the map is the
+    // metallic map or, when the material says so, the base map. roughness = 1 - alpha * s, which
+    // a UsdUVTexture writes as scale a = -s, bias a = 1. Without a surface s is 1, as before.
+    const bool smoothnessFromAlbedo = surface != nullptr && surface->smoothnessFromAlbedoAlpha != 0 && hasAlbedo;
+    if (smoothnessFromAlbedo || hasMetallic)
+    {
+        const char* smoothnessMap = smoothnessFromAlbedo ? source.albedoTexturePath : source.metallicTexturePath;
+        const float smoothnessScale =
+            surface != nullptr ? std::min(std::max(surface->smoothnessScale, 0.0f), 1.0f) : 1.0f;
         UsdShadeShader rTex = UsdShadeShader::Define(
             context->stage, materialPath.AppendChild(TfToken("roughnessTexture")));
         rTex.CreateIdAttr().Set(TfToken("UsdUVTexture"));
-        rTex.CreateInput(TfToken("file"), SdfValueTypeNames->Asset).Set(SdfAssetPath(source.metallicTexturePath));
+        rTex.CreateInput(TfToken("file"), SdfValueTypeNames->Asset).Set(SdfAssetPath(smoothnessMap));
         rTex.CreateInput(TfToken("st"), SdfValueTypeNames->Float2).ConnectToSource(stOutput);
         rTex.CreateInput(TfToken("sourceColorSpace"), SdfValueTypeNames->Token).Set(TfToken("raw"));
-        rTex.CreateInput(TfToken("scale"), SdfValueTypeNames->Float4).Set(GfVec4f(1.0f, 1.0f, 1.0f, -1.0f));
+        rTex.CreateInput(TfToken("scale"), SdfValueTypeNames->Float4)
+            .Set(GfVec4f(1.0f, 1.0f, 1.0f, -smoothnessScale));
         rTex.CreateInput(TfToken("bias"), SdfValueTypeNames->Float4).Set(GfVec4f(0.0f, 0.0f, 0.0f, 1.0f));
         UsdShadeOutput rA = rTex.CreateOutput(TfToken("a"), SdfValueTypeNames->Float);
         shader.CreateInput(TfToken("roughness"), SdfValueTypeNames->Float).ConnectToSource(rA);
     }
     else
     {
-        shader.CreateInput(TfToken("metallic"), SdfValueTypeNames->Float).Set(source.metallic);
         shader.CreateInput(TfToken("roughness"), SdfValueTypeNames->Float).Set(source.roughness);
     }
 
-    shader.CreateInput(TfToken("opacity"), SdfValueTypeNames->Float).Set(source.a);
+    // The constant is the value where the connection cannot be resolved, and what a reader that
+    // only takes constants sees.
+    UsdShadeInput opacity = shader.CreateInput(TfToken("opacity"), SdfValueTypeNames->Float);
+    opacity.Set(source.a);
+    if (albedoAlpha)
+    {
+        opacity.ConnectToSource(albedoAlpha);
+    }
+
+    if (IsCutout(surface))
+    {
+        shader.CreateInput(TfToken("opacityThreshold"), SdfValueTypeNames->Float)
+            .Set(std::min(surface->alphaCutoff, 1.0f));
+    }
 
     // emissiveColor: a UsdUVTexture when a texture is present, otherwise a flat colour.
     bool hasEmissiveColor = source.emissive[0] != 0.0f || source.emissive[1] != 0.0f || source.emissive[2] != 0.0f;
@@ -5754,12 +6129,12 @@ UsdShadeMaterial CreateMaterial(
 
     if ((context->materialFlavors & RUSD_MATERIAL_FLAVOR_OMNIPBR) != 0)
     {
-        WriteOmniPbrFlavor(context, materialPath, usdMaterial, source);
+        WriteOmniPbrFlavor(context, materialPath, usdMaterial, source, surface);
     }
 
     if ((context->materialFlavors & RUSD_MATERIAL_FLAVOR_MATERIALX) != 0)
     {
-        WriteMaterialXFlavor(context, materialPath, usdMaterial, source);
+        WriteMaterialXFlavor(context, materialPath, usdMaterial, source, surface);
     }
 
     context->exportedMaterials.emplace(materialKey, usdMaterial);
@@ -5771,6 +6146,10 @@ std::vector<UsdShadeMaterial> CreateMaterials(
     const RUsdMaterial* materials,
     int materialCount)
 {
+    // The surfaces belong to this call's materials only.
+    std::vector<RUsdMaterialSurface> surfaces;
+    surfaces.swap(context->pendingMaterialSurfaces);
+
     std::vector<UsdShadeMaterial> result;
     if (materials == nullptr || materialCount <= 0)
     {
@@ -5781,7 +6160,9 @@ std::vector<UsdShadeMaterial> CreateMaterials(
     result.reserve(static_cast<size_t>(materialCount));
     for (int i = 0; i < materialCount; ++i)
     {
-        result.push_back(CreateMaterial(context, &materials[i]));
+        const RUsdMaterialSurface* surface =
+            static_cast<size_t>(i) < surfaces.size() ? &surfaces[static_cast<size_t>(i)] : nullptr;
+        result.push_back(CreateMaterial(context, &materials[i], surface));
     }
 
     return result;
@@ -8976,6 +9357,26 @@ int RUsd_SetExportMaterialFlavors(RUsdContext* context, int flags)
     return kSuccess;
 }
 
+int RUsd_SetNextMeshMaterialSurfaces(
+    RUsdContext* context,
+    const RUsdMaterialSurface* surfaces,
+    int surfaceCount)
+{
+    if (context == nullptr || !context->stage)
+    {
+        SetError(context, "USD export context is invalid.");
+        return kFailure;
+    }
+
+    context->pendingMaterialSurfaces.clear();
+    if (surfaces != nullptr && surfaceCount > 0)
+    {
+        context->pendingMaterialSurfaces.assign(surfaces, surfaces + surfaceCount);
+    }
+
+    return kSuccess;
+}
+
 int RUsd_AddLight(
     RUsdContext* context,
     const char* primPath,
@@ -9582,6 +9983,35 @@ int RUsd_GetImportMaterialTextureLayout(
     {
         CopyStringToBuffer(material.roughnessTexturePath, roughnessTexturePathBuffer,
                            roughnessTexturePathBufferCapacity);
+    }
+
+    return kSuccess;
+}
+
+int RUsd_GetImportMaterialSmoothness(
+    RUsdContext* context,
+    int materialIndex,
+    float* smoothnessScale,
+    int* fromAlbedoAlpha)
+{
+    if (context == nullptr || materialIndex < 0 ||
+        materialIndex >= static_cast<int>(context->importedMaterials.size()))
+    {
+        SetError(context, "USD import material index is invalid.");
+        return kFailure;
+    }
+
+    const RUsdContext::ImportedMaterial& material =
+        context->importedMaterials[static_cast<size_t>(materialIndex)];
+
+    if (smoothnessScale != nullptr)
+    {
+        *smoothnessScale = material.smoothnessScale;
+    }
+
+    if (fromAlbedoAlpha != nullptr)
+    {
+        *fromAlbedoAlpha = material.smoothnessFromAlbedoAlpha ? 1 : 0;
     }
 
     return kSuccess;

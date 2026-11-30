@@ -530,7 +530,7 @@ namespace Unity.USDToolkit
 
                 try
                 {
-                    RUsdMaterial[] materials = CreateMaterials(renderer, textureContext);
+                    RUsdMaterial[] materials = CreateMaterials(renderer, textureContext, out RUsdMaterialSurface[] surfaces);
                     string primPath = options.TransformPolicy == UsdTransformPolicy.PreserveHierarchy
                         ? MakePreservedMeshPrimPath(root.transform, filter.transform, rootPrimName, xformPaths, usedPaths)
                         : MakeBakedMeshPrimPath(root.transform, filter.transform, rootPrimName, usedPaths);
@@ -549,6 +549,7 @@ namespace Unity.USDToolkit
                         normals,
                         uv0,
                         materials,
+                        surfaces,
                         visible,
                         options.ExportBounds);
                     WriteMeshExtras(context, primPath, workMesh, options);
@@ -1011,24 +1012,124 @@ namespace Unity.USDToolkit
             return new RUsdVec3(-unityVector.x, unityVector.y, unityVector.z);
         }
 
-        private static RUsdMaterial[] CreateMaterials(Renderer renderer, TextureExportContext textureContext)
+        // `surfaces` has one entry per material, in the same order: what RUsdMaterial does not
+        // carry (alpha mode, cut-off, smoothness scale). It goes to the native side with the mesh.
+        private static RUsdMaterial[] CreateMaterials(
+            Renderer renderer, TextureExportContext textureContext, out RUsdMaterialSurface[] surfaces)
         {
             Material[] sourceMaterials = renderer != null ? renderer.sharedMaterials : null;
             if (sourceMaterials == null || sourceMaterials.Length == 0)
             {
-                return new[] { CreateMaterial(null, textureContext) };
+                surfaces = new RUsdMaterialSurface[1];
+                return new[] { CreateMaterial(null, textureContext, out surfaces[0]) };
             }
 
             var materials = new RUsdMaterial[sourceMaterials.Length];
+            surfaces = new RUsdMaterialSurface[sourceMaterials.Length];
             for (int i = 0; i < sourceMaterials.Length; i++)
             {
-                materials[i] = CreateMaterial(sourceMaterials[i], textureContext);
+                materials[i] = CreateMaterial(sourceMaterials[i], textureContext, out surfaces[i]);
             }
 
             return materials;
         }
 
-        private static RUsdMaterial CreateMaterial(Material material, TextureExportContext textureContext)
+        // How the material uses its alpha, and what scales its smoothness map.
+        //
+        // Unity's Lit shaders take transparency from the base map's alpha times the base colour's,
+        // and only on a transparent or alpha-clipped surface; on an opaque one the alpha is not
+        // used at all, so it is exported as 1. A shader that has none of the properties below
+        // keeps what the exporter always wrote: the base colour's alpha as a constant opacity.
+        //
+        // Smoothness is the smoothness map's alpha times _Smoothness (Built-in Standard:
+        // _GlossMapScale), and the map is the metallic map or, on an opaque surface that says so
+        // (_SmoothnessTextureChannel = 1), the base map.
+        private static RUsdMaterialSurface ReadMaterialSurface(Material material, ref Color color)
+        {
+            var surface = new RUsdMaterialSurface
+            {
+                AlphaMode = RUsdMaterialSurface.Opaque,
+                AlphaCutoff = 0f,
+                SmoothnessScale = 1f,
+                SmoothnessFromAlbedoAlpha = 0
+            };
+
+            if (material == null)
+            {
+                return surface;
+            }
+
+            bool known = true;
+            float cutoff = material.HasProperty("_Cutoff") ? material.GetFloat("_Cutoff")
+                : material.HasProperty("_AlphaCutoff") ? material.GetFloat("_AlphaCutoff")
+                : 0.5f;
+            // A clip at 0 discards nothing, so the surface type alone says how the alpha is used:
+            // written as a cut-out it had no threshold and came back blended.
+            bool clips = cutoff > 0f;
+            if (clips && (IsOn(material, "_AlphaClip") || IsOn(material, "_AlphaCutoffEnable")))
+            {
+                // URP (_AlphaClip) and HDRP (_AlphaCutoffEnable): alpha test, on either surface type.
+                surface.AlphaMode = RUsdMaterialSurface.Cutout;
+            }
+            else if (material.HasProperty("_Surface"))
+            {
+                // URP: 0 Opaque, 1 Transparent.
+                surface.AlphaMode = IsOn(material, "_Surface") ? RUsdMaterialSurface.Blend : RUsdMaterialSurface.Opaque;
+            }
+            else if (material.HasProperty("_SurfaceType"))
+            {
+                // HDRP: 0 Opaque, 1 Transparent.
+                surface.AlphaMode = IsOn(material, "_SurfaceType") ? RUsdMaterialSurface.Blend : RUsdMaterialSurface.Opaque;
+            }
+            else if (material.HasProperty("_Mode"))
+            {
+                // Built-in Standard: 0 Opaque, 1 Cutout, 2 Fade, 3 Transparent.
+                int mode = Mathf.RoundToInt(material.GetFloat("_Mode"));
+                surface.AlphaMode = mode == 1 ? (clips ? RUsdMaterialSurface.Cutout : RUsdMaterialSurface.Opaque)
+                    : mode >= 2 ? RUsdMaterialSurface.Blend
+                    : RUsdMaterialSurface.Opaque;
+            }
+            else
+            {
+                known = false;
+            }
+
+            if (surface.AlphaMode == RUsdMaterialSurface.Cutout)
+            {
+                surface.AlphaCutoff = Mathf.Clamp01(cutoff);
+            }
+
+            if (known && surface.AlphaMode == RUsdMaterialSurface.Opaque)
+            {
+                color.a = 1f;
+            }
+
+            if (material.HasProperty("_Smoothness"))
+            {
+                surface.SmoothnessScale = Mathf.Clamp01(material.GetFloat("_Smoothness"));
+            }
+            else if (material.HasProperty("_GlossMapScale"))
+            {
+                surface.SmoothnessScale = Mathf.Clamp01(material.GetFloat("_GlossMapScale"));
+            }
+
+            // Unity reads smoothness from the base map's alpha only on an opaque surface: on any
+            // other that alpha is the transparency.
+            if (known && surface.AlphaMode == RUsdMaterialSurface.Opaque && IsOn(material, "_SmoothnessTextureChannel"))
+            {
+                surface.SmoothnessFromAlbedoAlpha = 1;
+            }
+
+            return surface;
+        }
+
+        private static bool IsOn(Material material, string property)
+        {
+            return material.HasProperty(property) && material.GetFloat(property) > 0.5f;
+        }
+
+        private static RUsdMaterial CreateMaterial(
+            Material material, TextureExportContext textureContext, out RUsdMaterialSurface surface)
         {
             Color color = Color.white;
             float metallic = 0.0f;
@@ -1115,6 +1216,8 @@ namespace Unity.USDToolkit
                     }
                 }
             }
+
+            surface = ReadMaterialSurface(material, ref color);
 
             // Back to USD's linear colours; the inverse of UsdImporter.UsdColorToMaterialColor.
             // The emission colour is an [HDR] property that Unity already stores linear, so it is

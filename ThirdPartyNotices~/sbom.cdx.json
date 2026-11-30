@@ -2,7 +2,7 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:56cad410-16fb-5b2c-80f9-e5d023ea6501",
+  "serialNumber": "urn:uuid:d2a1ef0c-82e5-5a66-816d-973ae720bbd1",
   "version": 1,
   "metadata": {
     "lifecycles": [
@@ -29,7 +29,7 @@
       "bom-ref": "com.unity.usd-toolkit",
       "type": "library",
       "name": "com.unity.usd-toolkit",
-      "version": "0.8.2-exp.1",
+      "version": "0.8.3-exp.1",
       "description": "Runtime USD toolkit for Unity applications using a custom native OpenUSD wrapper. A C# integration layer for connecting Unity to NVIDIA's Omniverse/OpenUSD ecosystem. Wraps Pixar's OpenUSD 26.05 native binaries via P/Invoke so Unity can read, write, and round-trip USD stages.",
       "licenses": [
         {
@@ -829,7 +829,7 @@
         },
         {
           "name": "unity:toolchain",
-          "value": "Windows, VS Build Tools 2022 (MSVC 14.44), Windows SDK 10.0.26100, CMake 4.3.3, x64"
+          "value": "Windows, Visual Studio 2022 (MSVC 14.44), Windows SDK 10.0.26100, CMake 3.31.6, x64"
         },
         {
           "name": "unity:sourceCommit",
@@ -879,7 +879,7 @@
         },
         {
           "name": "unity:toolchain",
-          "value": "Ubuntu 22.04, g++ 11.4.0, CMake 3.31.6, patchelf 0.19.1, x64 (requires glibc >= 2.34)"
+          "value": "Ubuntu 22.04, g++ 11.4.0, CMake 3.31.6, patchelf 0.19.3, x64 (requires glibc >= 2.34)"
         },
         {
           "name": "unity:sourceCommit",
@@ -1299,7 +1299,7 @@
       "bom-ref": "wrapper-macos",
       "type": "library",
       "name": "Unity USD Toolkit native wrapper",
-      "version": "0.8.2-exp.1",
+      "version": "0.8.3-exp.1",
       "scope": "required",
       "description": "First-party native wrapper (Native~/src) built for macOS universal.",
       "licenses": [
@@ -1312,7 +1312,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "18e2141605ac23699e8a9de32d654d46b46104bc6e987f8daf94b03e789c2805"
+          "content": "edb7292f138d2af0156911ff18a640750f0a2c3369f5bef87d8f3e26e50c6f60"
         }
       ],
       "properties": [
@@ -1330,7 +1330,7 @@
         },
         {
           "name": "unity:nativeApiVersion",
-          "value": "18"
+          "value": "19"
         }
       ]
     },
@@ -1338,7 +1338,7 @@
       "bom-ref": "wrapper-windows",
       "type": "library",
       "name": "Unity USD Toolkit native wrapper",
-      "version": "0.8.2-exp.1",
+      "version": "0.8.3-exp.1",
       "scope": "required",
       "description": "First-party native wrapper (Native~/src) built for Windows x64.",
       "licenses": [
@@ -1351,7 +1351,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "09d542d716e03cef43340fe90799738638d0ba4afed10c4799fda915b4c51b64"
+          "content": "cb4fa633011ad79f457f0bf01c335c10a0f2f9ca4a38c971afc1e1e6eb09938a"
         }
       ],
       "properties": [
@@ -1365,11 +1365,11 @@
         },
         {
           "name": "unity:toolchain",
-          "value": "Windows, VS Build Tools 2022 (MSVC 14.44), Windows SDK 10.0.26100, CMake 4.3.3, x64"
+          "value": "Windows, Visual Studio 2022 (MSVC 14.44), Windows SDK 10.0.26100, CMake 3.31.6, x64"
         },
         {
           "name": "unity:nativeApiVersion",
-          "value": "18"
+          "value": "19"
         }
       ]
     },
@@ -1377,7 +1377,7 @@
       "bom-ref": "wrapper-linux",
       "type": "library",
       "name": "Unity USD Toolkit native wrapper",
-      "version": "0.8.2-exp.1",
+      "version": "0.8.3-exp.1",
       "scope": "required",
       "description": "First-party native wrapper (Native~/src) built for Linux x64.",
       "licenses": [
@@ -1390,7 +1390,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "ffff2ed80edcd8081c3963b72a9f12b391402037575034b4b821453897eec9bf"
+          "content": "e158e8b78bae6e2dbf4e3ab8a7cc6d72a615556e385be5fd71e638a4fc35d950"
         }
       ],
       "properties": [
@@ -1404,11 +1404,11 @@
         },
         {
           "name": "unity:toolchain",
-          "value": "Ubuntu 22.04, g++ 11.4.0, CMake 3.31.6, patchelf 0.19.1, x64 (requires glibc >= 2.34)"
+          "value": "Ubuntu 22.04, g++ 11.4.0, CMake 3.31.6, patchelf 0.19.3, x64 (requires glibc >= 2.34)"
         },
         {
           "name": "unity:nativeApiVersion",
-          "value": "18"
+          "value": "19"
         }
       ]
     },

@@ -176,6 +176,33 @@ RUSD_API int RUsd_SetMeshVertexColors(
 
 RUSD_API int RUsd_SetExportMaterialFlavors(RUsdContext* context, int flags);
 
+/* API v19. What RUsdMaterial does not say about a Unity material: whether its alpha is used at
+   all, and what scales its smoothness map. Unity's Lit takes transparency from the base map's
+   alpha (times the base colour's) only on a transparent or alpha-clipped surface, and multiplies
+   its Smoothness into the smoothness map, which is the alpha of the metallic map or, when the
+   material says so, of the base map. */
+#define RUSD_ALPHA_OPAQUE 0 /* alpha is not used: opacity 1 */
+#define RUSD_ALPHA_CUTOUT 1 /* alpha test: opacityThreshold = alphaCutoff */
+#define RUSD_ALPHA_BLEND 2  /* alpha blend */
+
+typedef struct RUsdMaterialSurface
+{
+    int alphaMode;                 /* RUSD_ALPHA_* */
+    float alphaCutoff;             /* used by RUSD_ALPHA_CUTOUT; 0 cuts nothing and is written as opaque */
+    float smoothnessScale;         /* multiplies the smoothness map's alpha; 1 leaves it as it is */
+    int smoothnessFromAlbedoAlpha; /* non-zero: smoothness is the albedo map's alpha, not the metallic map's */
+} RUsdMaterialSurface;
+
+/* The surfaces of the materials the next RUsd_AddMesh(Ex) call passes, one per material in the
+   same order; that call consumes them. A mesh added without them is written as before: opacity
+   is the constant alpha and roughness is 1 - the metallic map's alpha.
+
+   Additive: a host must skip this when the plugin reports an older API. */
+RUSD_API int RUsd_SetNextMeshMaterialSurfaces(
+    RUsdContext* context,
+    const RUsdMaterialSurface* surfaces,
+    int surfaceCount);
+
 /* A UsdLux light. type is RUSD_LIGHT_DISTANT, _SPHERE, _RECT or _DISK. The prim gets the
    matrix as its local transform; USD lights emit along their -Z. */
 typedef struct RUsdExportLight
@@ -432,6 +459,19 @@ RUSD_API int RUsd_GetImportRemoteRequest(RUsdContext* context, int index, char* 
 
    Additive: a host must skip this when the plugin reports an older API. */
 RUSD_API int RUsd_GetImportMaterialNormalFlip(RUsdContext* context, int materialIndex, int* flipU, int* flipV);
+
+/* API v19. How the material's smoothness map is scaled, for a UsdPreviewSurface whose roughness
+   reads a texture's alpha as 1 - alpha * scale (UsdUVTexture scale.a = -scale, bias.a = 1), which
+   is how this exporter writes Unity's Smoothness. smoothnessScale is 1 for anything else.
+   fromAlbedoAlpha is non-zero when that texture is the base colour's file rather than the
+   metallic map's; the roughness map is then not reported by RUsd_GetImportMaterialTextureLayout.
+
+   Additive: a host must skip this when the plugin reports an older API. */
+RUSD_API int RUsd_GetImportMaterialSmoothness(
+    RUsdContext* context,
+    int materialIndex,
+    float* smoothnessScale,
+    int* fromAlbedoAlpha);
 
 /* API v13. The colour space authored for a texture path the import reported: a UsdUVTexture's
    sourceColorSpace or the colorSpace metadata on the attribute holding the asset (followed

@@ -133,10 +133,10 @@ TOOLCHAIN = {
         "CMake 3.31.6 (OpenUSD) and 4.4.4 (wrapper), SDK 27.2, x86_64+arm64"
     ),
     "Windows x64": (
-        "Windows, VS Build Tools 2022 (MSVC 14.44), Windows SDK 10.0.26100, CMake 4.3.3, x64"
+        "Windows, Visual Studio 2022 (MSVC 14.44), Windows SDK 10.0.26100, CMake 3.31.6, x64"
     ),
     "Linux x64": (
-        "Ubuntu 22.04, g++ 11.4.0, CMake 3.31.6, patchelf 0.19.1, x64 (requires glibc >= 2.34)"
+        "Ubuntu 22.04, g++ 11.4.0, CMake 3.31.6, patchelf 0.19.3, x64 (requires glibc >= 2.34)"
     ),
 }
 
