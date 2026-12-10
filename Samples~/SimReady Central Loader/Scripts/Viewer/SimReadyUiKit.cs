@@ -744,6 +744,73 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral
             into.Add(totalCap);
         }
 
+        // ---- Background and lighting ----
+
+        /// <summary>The Environment card: a background and a lighting scenario dropdown.</summary>
+        public sealed class EnvironmentControls
+        {
+            public VisualElement Root;
+            public DropdownField Background;
+            public DropdownField Lighting;
+
+            /// <summary>Shows <paramref name="environment"/>'s choice (Scene and Scene without one), without raising a change.</summary>
+            public void Refresh(SimReadyEnvironment environment)
+            {
+                int background = environment != null ? (int)environment.Background : 0;
+                int lighting = environment != null ? (int)environment.Lighting : 0;
+                if (Background.index != background)
+                {
+                    Background.SetValueWithoutNotify(SimReadyEnvironment.BackgroundNames[background]);
+                }
+
+                if (Lighting.index != lighting)
+                {
+                    Lighting.SetValueWithoutNotify(SimReadyEnvironment.LightingNames[lighting]);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The Environment card. The callbacks get the choice; they set it on the scene's
+        /// <see cref="SimReadyEnvironment"/> (adding one if needed), with Undo in the Editor.
+        /// </summary>
+        public static EnvironmentControls EnvironmentCard(SimReadyPalette p, string subtitle,
+                                                          Action<SimReadyBackground> setBackground, Action<SimReadyLighting> setLighting)
+        {
+            var controls = new EnvironmentControls { Root = Card(p, "Environment", subtitle) };
+            controls.Background = new DropdownField("Background", SimReadyEnvironment.BackgroundNames.ToList(), 0);
+            controls.Background.tooltip = "What the camera clears to behind the asset. Scene camera keeps the camera as the scene has it; " +
+                                          "Sky shows the scene's skybox.";
+            controls.Background.RegisterValueChangedCallback(e =>
+            {
+                int index = Array.IndexOf(SimReadyEnvironment.BackgroundNames, e.newValue);
+                if (index >= 0)
+                {
+                    setBackground((SimReadyBackground)index);
+                }
+            });
+            controls.Lighting = new DropdownField("Lighting", SimReadyEnvironment.LightingNames.ToList(), 0);
+            controls.Lighting.tooltip = "Studio: three-point light. Daylight: a high sun and blue sky. Overcast: soft and even. " +
+                                        "Dramatic: a low side light and a rim. Scene lights keeps the scene's own lights.";
+            controls.Lighting.RegisterValueChangedCallback(e =>
+            {
+                int index = Array.IndexOf(SimReadyEnvironment.LightingNames, e.newValue);
+                if (index >= 0)
+                {
+                    setLighting((SimReadyLighting)index);
+                }
+            });
+            foreach (DropdownField field in new[] { controls.Background, controls.Lighting })
+            {
+                field.style.marginLeft = field.style.marginRight = 0f;
+                field.labelElement.style.color = p.Text;
+                field.labelElement.style.minWidth = 90f;
+                controls.Root.Add(field);
+            }
+
+            return controls;
+        }
+
         // ---- Thumbnails ----
 
         /// <summary>The package thumbnail as a texture, or null when there is none to read.</summary>

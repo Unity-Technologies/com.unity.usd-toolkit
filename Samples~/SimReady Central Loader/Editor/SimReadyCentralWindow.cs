@@ -38,6 +38,7 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral.Editor
         private VisualElement settingsBody;
         private VisualElement assetArea;
         private Label modeLabel;
+        private SimReadyUiKit.EnvironmentControls environmentControls;
         private readonly List<SimReadyUiKit.JointRow> jointRows = new List<SimReadyUiKit.JointRow>();
 
         private static SimReadyPalette Palette => EditorGUIUtility.isProSkin ? SimReadyPalette.Dark : SimReadyPalette.Light;
@@ -124,6 +125,12 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral.Editor
             scroll.Add(LinkCard());
             assetArea = new VisualElement();
             scroll.Add(assetArea);
+            environmentControls = SimReadyUiKit.EnvironmentCard(Palette,
+                "The background behind the asset (Game view) and the light it is seen in (Scene view too). Scene camera and Scene lights keep the scene's own.",
+                background => EditEnvironment("Set SimReady background", e => e.Background = background),
+                lighting => EditEnvironment("Set SimReady lighting", e => e.Lighting = lighting));
+            environmentControls.Refresh(SimReadyEnvironment.Find(false));
+            scroll.Add(environmentControls.Root);
 
             var settings = new Foldout { text = "Download settings", value = false };
             settings.style.marginLeft = settings.style.marginRight = 10f;
@@ -218,6 +225,8 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral.Editor
 
         private void Tick()
         {
+            // Undo, the Inspector, the runtime panel or Play Mode can change it: follow it.
+            environmentControls?.Refresh(SimReadyEnvironment.Find(false));
             SimReadyAsset current = Current;
             if (ShownWasDestroyed || current != shown)
             {
@@ -433,6 +442,50 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral.Editor
         }
 
         // ---- Actions ----
+
+        // The first choice adds the environment to the scene's camera (Scene/Scene, so only that
+        // choice changes); every choice is undoable and, in edit mode, saved with the scene.
+        private void EditEnvironment(string undoName, Action<SimReadyEnvironment> edit)
+        {
+            SimReadyEnvironment environment = SimReadyEnvironment.Find(false);
+            if (environment == null)
+            {
+                Camera camera = Camera.main != null ? Camera.main : FindAnyObjectByType<Camera>();
+                if (camera == null)
+                {
+                    SimReadyUiKit.SetStatus(Palette, status, "The scene has no camera to set a background on. Add one, " +
+                                            "or set the scene up with GameObject > SimReady Central > Viewer.", true);
+                    environmentControls.Refresh(null);
+                    return;
+                }
+
+                environment = Application.isPlaying
+                    ? camera.gameObject.AddComponent<SimReadyEnvironment>()
+                    : Undo.AddComponent<SimReadyEnvironment>(camera.gameObject);
+            }
+
+            if (!Application.isPlaying)
+            {
+                // Saved before the record, so an Undo of this choice still knows what to restore.
+                environment.CaptureScene();
+                Undo.RecordObject(environment, undoName);
+            }
+
+            edit(environment);
+            environment.Apply();
+            if (!Application.isPlaying)
+            {
+                EditorUtility.SetDirty(environment);
+                UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(environment.gameObject.scene);
+                // The Scene view shows the skybox only when its own toggle is on.
+                if (environment.Background == SimReadyBackground.Sky && SceneView.lastActiveSceneView != null)
+                {
+                    SceneView.lastActiveSceneView.sceneViewState.showSkybox = true;
+                }
+            }
+
+            SceneView.RepaintAll();
+        }
 
         private async Task LoadAsync(string text)
         {

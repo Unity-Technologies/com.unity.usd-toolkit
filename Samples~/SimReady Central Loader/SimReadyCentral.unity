@@ -300,6 +300,7 @@ GameObject:
   - component: {fileID: 1684619925}
   - component: {fileID: 1684619924}
   - component: {fileID: 1684619923}
+  - component: {fileID: 1684619927}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -343,6 +344,20 @@ MonoBehaviour:
   Pitch: 22
   OrbitDegreesPerPixel: 0.3
   ZoomPerWheelStep: 0.1
+--- !u!114 &1684619927
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1684619922}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c819ef89b74d4d7aacd2934b708e541e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.USDToolkit.Samples.SimReadyCentral::Unity.USDToolkit.Samples.SimReadyCentral.SimReadyEnvironment
+  Background: 1
+  Lighting: 1
 --- !u!20 &1684619925
 Camera:
   m_ObjectHideFlags: 0

@@ -28,6 +28,9 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral
         public SimReadyOrbitCamera OrbitCamera;
         public SimReadyStageDecor StageDecor;
 
+        [Tooltip("The background and lighting scenario the Environment card sets. Added to the camera on the first choice when empty.")]
+        public SimReadyEnvironment Environment;
+
         [Tooltip("Put on the UIDocument when it has no Panel Settings. Filled with the sample's UI/SimReadyPanelSettings for every new viewer.")]
         public PanelSettings DefaultPanelSettings;
 
@@ -48,6 +51,7 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral
         private Button playButton;
         private Label modeLabel;
         private Texture2D thumbnail;
+        private SimReadyUiKit.EnvironmentControls environmentControls;
         private string logFilter = SimReadyUiKit.AllFilter;
         private readonly List<SimReadyUiKit.JointRow> jointRows = new List<SimReadyUiKit.JointRow>();
 
@@ -77,6 +81,11 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral
             if (StageDecor == null && view != null)
             {
                 StageDecor = view.gameObject.AddComponent<SimReadyStageDecor>();
+            }
+
+            if (Environment == null)
+            {
+                Environment = FindAnyObjectByType<SimReadyEnvironment>();
             }
 
             if (!CheckDocument(out VisualElement root))
@@ -198,7 +207,7 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral
         private static bool TryGetCommandLineLink(out string link)
         {
             link = null;
-            string[] arguments = Environment.GetCommandLineArgs();
+            string[] arguments = System.Environment.GetCommandLineArgs();
             for (int i = 0; i + 1 < arguments.Length; i++)
             {
                 if (arguments[i] == "-simready-link")
@@ -214,6 +223,8 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral
         private void Update()
         {
             gizmo?.Refresh();
+            // The Editor window can change the environment while playing: follow it.
+            environmentControls?.Refresh(Environment);
             if (asset == null)
             {
                 return;
@@ -252,6 +263,11 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral
             side.Add(LinkCard());
             assetArea = new VisualElement();
             side.Add(assetArea);
+            environmentControls = SimReadyUiKit.EnvironmentCard(Palette, "The background behind the asset and the light it is seen in.",
+                                                               background => EditEnvironment(e => e.Background = background),
+                                                               lighting => EditEnvironment(e => e.Lighting = lighting));
+            environmentControls.Refresh(Environment);
+            side.Add(environmentControls.Root);
 
             var settings = new Foldout { text = "Download settings", value = false };
             settings.style.marginLeft = settings.style.marginRight = 10f;
@@ -262,6 +278,25 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral
             side.Add(settings);
             BuildSettings();
             ShowEmpty();
+        }
+
+        // The first choice adds the environment to the viewer's camera (Scene/Scene, so only that choice changes).
+        private void EditEnvironment(Action<SimReadyEnvironment> edit)
+        {
+            if (Environment == null)
+            {
+                Camera camera = OrbitCamera != null ? OrbitCamera.Camera : null;
+                Environment = camera != null ? camera.gameObject.AddComponent<SimReadyEnvironment>() : SimReadyEnvironment.Find(true);
+            }
+
+            if (Environment == null)
+            {
+                SetStatus("The scene has no camera to set a background or lighting on.", true);
+                return;
+            }
+
+            edit(Environment);
+            Environment.Apply();
         }
 
         private void FitCameraToViewport(VisualElement root, VisualElement viewport)

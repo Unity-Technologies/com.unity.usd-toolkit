@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **SimReady Central Loader: background and lighting**
+  An **Environment** card in **USD Toolkit > SimReady Central Loader** and in the runtime viewer
+  picks the camera background (Charcoal, Grey, Light, White, Black or the scene's Sky) and a
+  lighting scenario (Studio, Daylight, Overcast or Dramatic). `SimReadyEnvironment`, on the camera,
+  applies the choice. A scenario lights the asset with its own hidden lights and ambient light
+  and turns the scene's lights off. **Scene camera** and **Scene lights** give the scene its own
+  back, as does removing the component. The Editor window's choices are undoable and saved with
+  the scene. `SimReadyCentral.unity` and **GameObject > SimReady Central > Viewer** start at
+  Charcoal and Studio.
+
 ## [0.8.3-exp.1] - 2026-11-28
 
 ### Fixed
