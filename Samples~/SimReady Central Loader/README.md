@@ -12,6 +12,8 @@ and in a built player.
 
 Nothing is bundled: every asset is downloaded on demand, from its own repo, under that repo's licence.
 
+▶ **Video:** [USD Toolkit SimReady Central Demo on YouTube](https://youtu.be/-lqyTZKS4s0)
+
 ## Use it in the Editor
 
 1. Import the sample from the Package Manager and open **USD Toolkit > SimReady Central Loader**.
@@ -28,16 +30,20 @@ Nothing is bundled: every asset is downloaded on demand, from its own repo, unde
    - **Moving parts**: one row per user-facing joint, with its value and a slider over its range.
    - **Physics**: a count per status (click one to filter) above every physics prim and PhysX
      attribute and what became of it (see below). The same list goes to the Console.
+   - **Environment**: the background and the lighting scenario (see
+     [Background and lighting](#background-and-lighting)).
 4. Drag the orange handles in the Scene view, or use the sliders. Edit mode poses the links
    kinematically (forward kinematics on the transforms, no physics step) and records Undo.
 5. Press Play: the links go back to the pose the import built, Unity's joints start from it, and
    each handle starts at the value it was left at, held there by its drive.
 
+![The Simready Central Loader samole in the editor: the Comau N-220-27 arm loaded from SimReady Central, its joints moved with the drag handles and the sliders in the panel](../../Documentation~/images/simready_central_sample.png)
+
 ## Use it in Play Mode or a player
 
 Open `SimReadyCentral.unity` and press Play, or build it. The panel on the left has the same cards
 as the Editor window: the link, the asset with its thumbnail, pills and tiles, variants, moving
-parts and the physics log. Both are built from `Scripts/Viewer/SimReadyUiKit.cs`, so they look
+parts, the physics log and the environment. Both are built from `Scripts/Viewer/SimReadyUiKit.cs`, so they look
 alike. A **Simulation** card adds **Pause/Play** (`Time.timeScale`), **Reset to rest** and
 **Kinematic** (see [Kinematic mode](#kinematic-mode)). In the
 viewport:
@@ -64,14 +70,46 @@ variant it has: maps go missing and glass comes out opaque, although the Editor 
 importer gains a keyword, extend `Editor/SimReadyShaderIncludes.cs` and run
 **Tools > SimReady Central > Regenerate Shader Variants**.
 
+## Background and lighting
+
+The **Environment** card, in the Editor window and the runtime panel alike, sets what the asset is
+seen against and the light it is seen in. `SimReadyEnvironment`, on the camera, applies the choice.
+
+| Background | |
+| --- | --- |
+| Charcoal, Grey, Light, White, Black | the camera clears to that colour |
+| Sky | the scene's skybox (Lighting settings); Charcoal when it has none |
+| Scene camera | the camera as the scene has it |
+
+| Lighting | |
+| --- | --- |
+| Studio | three-point: a warm key with soft shadows, a cool fill and a rim light, neutral ambient |
+| Daylight | a high, warm sun with soft shadows and a blue sky ambient |
+| Overcast | a dim overhead light with faint soft shadows and bright, even ambient |
+| Dramatic | a low side light with hard shadows and a cool rim on a dark ambient |
+| Scene lights | the scene's own lights and ambient light |
+
+- A scenario adds its own directional lights. They are hidden and never saved. It turns the
+  scene's lights off and sets a gradient ambient light. **Scene lights** turns them back on and
+  restores the ambient light, as removing the component does.
+- **Scene camera** restores the camera's clear flags and colour.
+- What the scene had is saved with the component, so it is restored after a save, a reload or Play Mode.
+- In the Editor window, a choice is undoable and saved with the scene. The first one adds
+  `SimReadyEnvironment` to the main camera, so nothing changes until a choice is made. The
+  lighting shows in the Scene view as well; the background is the camera's, so it shows in the
+  Game view. Choosing **Sky** turns on the Scene view's skybox.
+- Chosen during Play Mode, it lasts until Play Mode ends. `SimReadyCentral.unity` and
+  **GameObject > SimReady Central > Viewer** start at Charcoal and Studio.
+
 ## Use it in your own scene
 
 Choose **GameObject > SimReady Central > Viewer**. It sets the open scene up as
 `SimReadyCentral.unity` has it:
 
-- the main camera gets `SimReadyOrbitCamera` (orbit, pan, zoom, framing) and `SimReadyStageDecor`
-  (grid, contact shadow); a camera is created if the scene has none;
-- a directional light is added if the scene has no light;
+- the main camera gets `SimReadyOrbitCamera` (orbit, pan, zoom, framing), `SimReadyStageDecor`
+  (grid, contact shadow) and `SimReadyEnvironment` (Charcoal background, Studio lighting); a camera
+  is created if the scene has none;
+- a directional light is added if the scene has no light, for **Scene lights**;
 - a **SimReady Viewer** object gets a `UIDocument` with the sample's `UI/SimReadyPanelSettings`,
   whose theme (`UI/SimReadyTheme`) provides the panel's fonts and controls, and `SimReadyViewer`.
 
@@ -255,7 +293,8 @@ fixtures in `Tests/Fixtures~`, never on downloaded assets. They cover:
 - link parsing and rewriting, path resolution and traversal checks, and the host policy;
 - the dependency walk (variant payloads, hashes, resume, caps, the cache), served by a fake Hub;
 - unit and axis conversion, the physics mapping and its log;
-- the coupling maths, kinematic posing against USD's own rotation, the drives, and the runtime viewer.
+- the coupling maths, kinematic posing against USD's own rotation, the drives, and the runtime viewer;
+- the background and lighting scenarios, and restoring the scene's own after a change, an Undo or removal.
 
 `SimReadyCentralAcceptanceTests` checks the acceptance criteria against the real assets: RG2,
 2FG14, a cabinet, a kettle and an LG range. It downloads, so it runs only when asked: select it,
@@ -275,7 +314,7 @@ or pass `-testCategory Network`.
 | `Scripts/SimReadyAsset.cs` | the joint model both front-ends share |
 | `Scripts/SimReadyJointMath.cs` | labels, units, coupling, limits, drag projection |
 | `Scripts/SimReadyMetadata.cs`, `SimReadyPhysicsReport.cs` | the info panel and the physics log |
-| `Scripts/Viewer/` | runtime viewer: UI Toolkit panel, gizmo, orbit camera, grid and shadow |
+| `Scripts/Viewer/` | runtime viewer: UI Toolkit panel, gizmo, orbit camera, grid and shadow, background and lighting (`SimReadyEnvironment.cs`) |
 | `Editor/SimReadyCentralWindow.cs`, `SimReadySceneGizmo.cs` | Editor window and Scene-view handles |
 | `Editor/SimReadyShaderIncludes.cs`, `Resources/SimReadyShaders/` | URP/Lit variants kept in a player build |
 | `SimReadyCentral.unity`, `UI/` | demo scene, panel settings and theme |

@@ -7,7 +7,7 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral.Editor
     /// <summary>
     /// <b>GameObject &gt; SimReady Central &gt; Viewer</b>: sets up the runtime viewer in the open
     /// scene, as SimReadyCentral.unity has it. The main camera (made if there is none) gets the orbit
-    /// controls and the floor; a light is added if the scene has none; and an object with a
+    /// controls, the floor and the background and lighting (charcoal, studio); a light is added if the scene has none; and an object with a
     /// UIDocument (the sample's Panel Settings) and <see cref="SimReadyViewer"/> carries the panel.
     /// </summary>
     public static class SimReadyViewerMenu
@@ -51,6 +51,20 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral.Editor
                 decor = Undo.AddComponent<SimReadyStageDecor>(camera.gameObject);
             }
 
+            // The sample's look: a charcoal background and studio lights. Scene camera and Scene
+            // lights in the panel give the scene its own back.
+            SimReadyEnvironment environment = Object.FindAnyObjectByType<SimReadyEnvironment>();
+            if (environment == null)
+            {
+                environment = Undo.AddComponent<SimReadyEnvironment>(camera.gameObject);
+                environment.CaptureScene();
+                Undo.RecordObject(environment, "Set SimReady environment");
+                environment.Background = SimReadyBackground.Charcoal;
+                environment.Lighting = SimReadyLighting.Studio;
+                environment.Apply();
+            }
+
+            // A light for the Scene lights choice.
             if (Object.FindAnyObjectByType<Light>() == null)
             {
                 var lightObject = new GameObject("Directional Light", typeof(Light));
@@ -60,6 +74,9 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral.Editor
                 light.shadows = LightShadows.Soft;
                 lightObject.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
             }
+
+            // The studio lights stand in for it until Scene lights is chosen.
+            environment.Apply();
 
             SimReadyViewer viewer = Object.FindAnyObjectByType<SimReadyViewer>();
             if (viewer == null)
@@ -78,6 +95,7 @@ namespace Unity.USDToolkit.Samples.SimReadyCentral.Editor
             Undo.RecordObject(viewer, "Wire viewer");
             viewer.OrbitCamera = orbit;
             viewer.StageDecor = decor;
+            viewer.Environment = environment;
             Undo.CollapseUndoOperations(group);
             Selection.activeGameObject = viewer.gameObject;
         }
